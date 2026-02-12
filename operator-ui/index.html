@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Operator Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+
+<style>
+:root {
+  --green: #22c55e;
+  --yellow: #facc15;
+  --red: #ef4444;
+  --bg: #0f172a;
+  --card: #111827;
+  --text: #e5e7eb;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", sans-serif;
+  background: linear-gradient(135deg, #020617, #0f172a);
+  color: var(--text);
+  min-height: 100vh;
+  padding: 30px;
+}
+
+h1 {
+  text-align: center;
+  margin-bottom: 20px;
+  font-weight: 600;
+}
+
+.dashboard {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px;
+  max-width: 1100px;
+  margin: auto;
+}
+
+.card {
+  background: var(--card);
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+  transition: transform 0.3s ease;
+  animation: fadeIn 0.6s ease;
+}
+
+.card:hover {
+  transform: translateY(-6px);
+}
+
+.medicine {
+  font-size: 20px;
+  margin-bottom: 10px;
+}
+
+.stock {
+  font-size: 42px;
+  font-weight: bold;
+  margin: 10px 0;
+  transition: color 0.5s ease;
+}
+
+.status {
+  font-size: 14px;
+  margin-bottom: 12px;
+  opacity: 0.8;
+}
+
+.controls {
+  display: flex;
+  gap: 8px;
+}
+
+input {
+  flex: 1;
+  padding: 8px;
+  border-radius: 8px;
+  border: none;
+  outline: none;
+}
+
+button {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: none;
+  cursor: pointer;
+  background: #2563eb;
+  color: white;
+  font-weight: 500;
+  transition: background 0.3s;
+}
+
+button:hover {
+  background: #1d4ed8;
+}
+
+.green { color: var(--green); }
+.yellow { color: var(--yellow); }
+.red { color: var(--red); }
+
+.add-section {
+  max-width: 600px;
+  margin: 0 auto 30px auto;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.add-section input {
+  flex: 1;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+footer {
+  text-align: center;
+  margin-top: 40px;
+  opacity: 0.6;
+  font-size: 14px;
+}
+</style>
+</head>
+
+<body>
+
+<h1>💊 Operator Stock Dashboard</h1>
+
+<!-- ✅ ADD NEW MEDICINE SECTION -->
+<div class="add-section">
+  <input type="text" id="new-medicine" placeholder="New Medicine Name">
+  <input type="number" id="new-qty" placeholder="Initial Qty">
+  <input type="password" id="admin-pass" placeholder="Admin Password">
+  <button onclick="addMedicine()">Add Medicine</button>
+</div>
+
+<div class="dashboard" id="dashboard"></div>
+
+<footer>
+Live stock monitoring • Smart Drug Dispenser
+</footer>
+
+<script>
+const API = "/api/stock";
+const REFILL_API = "/api/stock/refill";
+
+function getColorClass(qty) {
+  if (qty >= 8) return "green";
+  if (qty >= 4) return "yellow";
+  return "red";
+}
+
+async function loadStock() {
+  const res = await fetch(API);
+  const data = await res.json();
+
+  const dashboard = document.getElementById("dashboard");
+  dashboard.innerHTML = "";
+
+  Object.entries(data.stock).forEach(([medicine, qty]) => {
+    const card = document.createElement("div");
+    card.className = "card";
+
+    card.innerHTML = `
+      <div class="medicine">${medicine}</div>
+      <div class="stock ${getColorClass(qty)}">${qty}</div>
+      <div class="status">Available units</div>
+      <div class="controls">
+        <input type="number" min="1" placeholder="+ Qty" id="input-${medicine}">
+        <button onclick="refill('${medicine}')">Refill</button>
+      </div>
+    `;
+
+    dashboard.appendChild(card);
+  });
+}
+
+async function refill(medicine) {
+  const input = document.getElementById(`input-${medicine}`);
+  const qty = parseInt(input.value);
+  const adminPass = document.getElementById("admin-pass").value;
+
+  if (!qty || qty <= 0) return alert("Enter valid quantity");
+  if (!adminPass) return alert("Enter admin password");
+
+  await fetch(REFILL_API, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      token: medicine,
+      qty: qty,
+      admin_password: adminPass
+    })
+  });
+
+  input.value = "";
+  loadStock();
+}
+
+async function addMedicine() {
+  const name = document.getElementById("new-medicine").value.trim();
+  const qty = parseInt(document.getElementById("new-qty").value);
+  const adminPass = document.getElementById("admin-pass").value;
+
+  if (!name) return alert("Enter medicine name");
+  if (isNaN(qty)) return alert("Enter quantity");
+  if (!adminPass) return alert("Enter admin password");
+
+  await fetch(REFILL_API, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      token: name,
+      qty: qty,
+      admin_password: adminPass,
+      setMode: true   // important for new medicine
+    })
+  });
+
+  document.getElementById("new-medicine").value = "";
+  document.getElementById("new-qty").value = "";
+  loadStock();
+}
+
+loadStock();
+setInterval(loadStock, 5000);
+</script>
+
+</body>
+</html>

@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Voice / Text → QR (Patient)</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
+
+  <style>
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+
+      /* ✅ ONLY CHANGE: background image added */
+      background: url("images/medical-bg.png") no-repeat center center fixed;
+      background-size: cover;
+
+      color:#222;
+      margin:0;
+      padding:20px;
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+    }
+
+    h1 { margin:8px 0 18px; color:#0f172a; }
+
+    .row {
+      display:flex;
+      gap:10px;
+      align-items:center;
+      flex-wrap:wrap;
+      justify-content:center;
+    }
+
+    input[type="text"], input[type="email"] {
+      padding:10px;
+      font-size:15px;
+      border-radius:8px;
+      border:1px solid #d1d5db;
+      width:260px;
+    }
+
+    button {
+      padding:10px 14px;
+      border-radius:8px;
+      border:none;
+      background:#2563eb;
+      color:white;
+      cursor:pointer;
+      font-size:15px;
+    }
+
+    button.ghost {
+      background:#efefef;
+      color:#111;
+      border:1px solid #d1d5db;
+    }
+
+    #qr-wrap {
+      margin-top:18px;
+      background:white;
+      padding:12px;
+      border-radius:8px;
+      border:1px solid #e5e7eb;
+    }
+
+    #text-preview {
+      margin-top:8px;
+      color:#444;
+      font-style:italic;
+    }
+
+    #history {
+      margin-top:18px;
+      width:100%;
+      max-width:360px;
+    }
+
+    .history-item {
+      background:#fff;
+      padding:8px;
+      margin-top:8px;
+      border-radius:6px;
+      border:1px solid #e6e7ea;
+      font-size:14px;
+    }
+  </style>
+</head>
+
+<body>
+
+<h1>Voice & Text → QR (Patient)</h1>
+
+<div class="row">
+  <input id="patient-email" type="email" placeholder="Patient email" />
+  <input id="manual-input" type="text"
+         placeholder="Enter medicines (e.g. Paracetamol1 Azithromycin2)" />
+</div>
+
+<div class="row" style="margin-top:10px;">
+  <button onclick="startRecording()">Start Recording</button>
+  <button onclick="stopRecording()">Stop Recording</button>
+  <button onclick="generateQRCodeFromText()">Generate QR</button>
+  <button onclick="refreshPage()" class="ghost">Clear</button>
+</div>
+
+<div id="text-preview">
+  Preview: <span id="preview-text"></span>
+</div>
+
+<div id="qr-wrap">
+  <canvas id="qr-code" width="260" height="260"></canvas>
+  <div style="margin-top:8px;">
+    <button onclick="downloadQRCode()">Download QR</button>
+    <button onclick="sendToPatient()">Send to Patient</button>
+    <button onclick="saveToHistory(getRawInput())" class="ghost">Save to History</button>
+  </div>
+</div>
+
+<div id="history">
+  <h3>QR History</h3>
+  <div id="history-list"></div>
+  <div style="margin-top:8px;">
+    <button onclick="clearHistory()" class="ghost">Clear History</button>
+  </div>
+</div>
+
+<script>
+const SEND_ENDPOINT = "/send-prescription";
+let recognition = null;
+let recordedText = "";
+
+/* ------------------ Helpers ------------------ */
+function getRawInput() {
+  const manual = document.getElementById('manual-input').value.trim();
+  return recordedText.trim() || manual;
+}
+
+/* ------------------ Speech ------------------ */
+function startRecording() {
+  recordedText = "";
+  document.getElementById('preview-text').textContent = "";
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) return alert("Speech recognition not supported.");
+
+  recognition = new SpeechRecognition();
+  recognition.lang = 'en-US';
+  recognition.continuous = true;
+  recognition.start();
+
+  recognition.onresult = e => {
+    const spoken = e.results[e.results.length - 1][0].transcript;
+    recordedText += " " + spoken;
+    updatePreviewAndQR(recordedText);
+  };
+}
+
+function stopRecording() {
+  if (recognition) {
+    recognition.stop();
+    recognition = null;
+    saveToHistory(getRawInput());
+  }
+}
+
+/* ------------------ Parsing ------------------ */
+function parseTokens(raw) {
+  if (!raw) return [];
+  return raw.split(/\s+/).filter(Boolean);
+}
+
+function buildPayload(email, items, raw) {
+  return { email, items, raw };
+}
+
+/* ------------------ QR ------------------ */
+function updatePreviewAndQR(text) {
+  document.getElementById('preview-text').textContent = text;
+  const payload = buildPayload(
+    document.getElementById('patient-email').value.trim(),
+    parseTokens(text),
+    text
+  );
+  generateQRCode(JSON.stringify(payload));
+}
+
+function generateQRCodeFromText() {
+  const raw = getRawInput();
+  if (!raw) return alert("Enter medicines first.");
+
+  const payload = buildPayload(
+    document.getElementById('patient-email').value.trim(),
+    parseTokens(raw),
+    raw
+  );
+  generateQRCode(JSON.stringify(payload));
+  saveToHistory(raw);
+}
+
+function generateQRCode(text) {
+  QRCode.toCanvas(
+    document.getElementById('qr-code'),
+    text,
+    { width: 260 },
+    err => err && alert(err)
+  );
+}
+
+/* ------------------ Email ------------------ */
+async function sendToPatient() {
+  const raw = getRawInput();
+  const email = document.getElementById('patient-email').value.trim();
+  const items = parseTokens(raw);
+
+  if (!email) return alert("Enter patient email");
+  if (!items.length) return alert("Enter medicines");
+
+  await fetch(SEND_ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, items, raw })
+  });
+
+  alert("Prescription sent to patient");
+}
+
+/* ------------------ Utils ------------------ */
+function downloadQRCode() {
+  const canvas = document.getElementById('qr-code');
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL("image/png");
+  a.download = "prescription_qr.png";
+  a.click();
+}
+
+function saveToHistory(text) {
+  if (!text) return;
+  const h = JSON.parse(localStorage.getItem('qrHistory') || '[]');
+  h.unshift({ ts: Date.now(), raw: text });
+  localStorage.setItem('qrHistory', JSON.stringify(h.slice(0,30)));
+  displayHistory();
+}
+
+function displayHistory() {
+  const h = JSON.parse(localStorage.getItem('qrHistory') || '[]');
+  const div = document.getElementById('history-list');
+  if (!h.length) {
+    div.innerHTML = "<div class='history-item'>No history yet</div>";
+    return;
+  }
+  div.innerHTML = h.map(i =>
+    `<div class="history-item">${new Date(i.ts).toLocaleString()}<br>${i.raw}</div>`
+  ).join('');
+}
+
+function clearHistory() {
+  localStorage.removeItem('qrHistory');
+  displayHistory();
+}
+
+function refreshPage() {
+  recordedText = "";
+  document.getElementById('manual-input').value = "";
+  document.getElementById('preview-text').textContent = "";
+  document.getElementById('qr-code').getContext('2d').clearRect(0,0,260,260);
+}
+
+window.onload = displayHistory;
+</script>
+
+</body>
+</html>
